@@ -110,9 +110,9 @@ private fun AchWordScreen() {
             val current = session ?: error("Open a patient template first.")
             val updated = current.fields.map { entry -> entry.copy(value = form.value(entry.field)) }
             val output = DocxTextBoxEditor.write(current, updated)
-            val outputFile = File(context.cacheDir, "patient-print-\${System.currentTimeMillis()}.docx")
+            val outputFile = File(context.cacheDir, "patient-print-${System.currentTimeMillis()}.docx")
             outputFile.writeBytes(output)
-            val uri = FileProvider.getUriForFile(context, "\${context.packageName}.fileprovider", outputFile)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outputFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -120,7 +120,7 @@ private fun AchWordScreen() {
             context.startActivity(Intent.createChooser(intent, "Open patient document to print"))
             showEditor = false
             status = "Patient document opened. Choose Print in your DOCX app."
-        }.onFailure { status = "Could not open document for printing: \${it.message}" }
+        }.onFailure { status = "Could not open document for printing: ${it.message}" }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -227,5 +227,5 @@ private fun PatientPreview(form: PatientForm) {
 
 @Composable
 private fun PreviewRow(label: String, value: String) {
-    Text("$label: \${value.ifBlank { "—" }}", style = MaterialTheme.typography.bodyMedium)
+    Text("$label: ${value.ifBlank { "—" }}", style = MaterialTheme.typography.bodyMedium)
 }
