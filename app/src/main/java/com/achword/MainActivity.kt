@@ -26,12 +26,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
@@ -71,7 +80,14 @@ private data class PatientForm(
     companion object {
         fun from(fields: List<PatientFieldEntry>): PatientForm {
             var form = PatientForm()
-            fields.forEach { form = form.withValue(it.field, it.value) }
+            fields.forEach { entry ->
+                val editableValue = when (entry.field) {
+                    PatientField.WEIGHT -> entry.value.removeSuffix("Kg").removeSuffix("kg").trim()
+                    PatientField.OXYGEN_SATURATION -> entry.value.removeSuffix("%").trim()
+                    else -> entry.value
+                }
+                form = form.withValue(entry.field, editableValue)
+            }
             return form
         }
     }
@@ -107,7 +123,15 @@ private fun AchWordScreen() {
     fun printDocument() {
         runCatching {
             val current = session ?: error("Open a patient template first.")
-            val updated = current.fields.map { entry -> entry.copy(value = form.value(entry.field)) }
+            val updated = current.fields.map { entry ->
+                val entered = form.value(entry.field).trim()
+                val documentValue = when (entry.field) {
+                    PatientField.WEIGHT -> if (entered.isBlank()) "" else "${entered}Kg"
+                    PatientField.OXYGEN_SATURATION -> if (entered.isBlank()) "" else "${entered}%"
+                    else -> entered
+                }
+                entry.copy(value = documentValue)
+            }
             val output = DocxTextBoxEditor.write(current, updated)
             val outputFile = File(context.cacheDir, "patient-print-${System.currentTimeMillis()}.docx")
             outputFile.writeBytes(output)
@@ -174,6 +198,13 @@ private fun PatientEditorDialog(
     onDismiss: () -> Unit,
     onPrint: () -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    val focusRequesters = remember { List(PatientField.values().size) { FocusRequester() } }
+
+    LaunchedEffect(Unit) {
+        focusRequesters.firstOrNull()?.requestFocus()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -187,12 +218,50 @@ private fun PatientEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 PatientField.values().forEachIndexed { index, field ->
+                    val isLast = index == PatientField.values().lastIndex
+                    val keyboardType = when (field) {
+                        PatientField.AGE, PatientField.WEIGHT, PatientField.OXYGEN_SATURATION -> KeyboardType.Number
+                        else -> KeyboardType.Text
+                    }
                     OutlinedTextField(
                         value = form.value(field),
-                        onValueChange = { onValueChange(field, it) },
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = { raw ->
+                            val value = if (field == PatientField.PATIENT_NAME || field == PatientField.SEX) {
+                                capitalizeWords(raw)
+                            } else raw
+                            onValueChange(field, value)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequesters[index]),
                         singleLine = true,
-                        label = { Text("${index + 1}. ${field.label}") }
+                        label = {
+                            Text(
+                                when (field) {
+                                    PatientField.WEIGHT -> "${index + 1}. Weight"
+                                    PatientField.OXYGEN_SATURATION -> "${index + 1}. Saturation"
+                                    else -> "${index + 1}. ${field.label}"
+                                }
+                            )
+                        },
+                        suffix = {
+                            when (field) {
+                                PatientField.WEIGHT -> Text("Kg")
+                                PatientField.OXYGEN_SATURATION -> Text("%")
+                                else -> Unit
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            keyboardType = keyboardType,
+                            imeAction = if (isLast) ImeAction.Done else ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = {
+                                focusRequesters.getOrNull(index + 1)?.requestFocus()
+                            },
+                            onDone = { focusManager.clearFocus() }
+                        )
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -200,13 +269,23 @@ private fun PatientEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onPrint) { Text("Print") }
+            Button(onClick = {
+                focusManager.clearFocus()
+                onPrint()
+            }) { Text("Print") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }
+
+private fun capitalizeWords(value: String): String =
+    value.split(" ").joinToString(" ") { word ->
+        if (word.isEmpty()) word else word.replaceFirstChar { character ->
+            if (character.isLowerCase()) character.titlecase() else character.toString()
+        }
+    }
 
 @Composable
 private fun PatientPreview(form: PatientForm) {
@@ -216,14 +295,15 @@ private fun PatientPreview(form: PatientForm) {
             PreviewRow("Patient name", form.patientName)
             PreviewRow("Age", form.age)
             PreviewRow("Sex", form.sex)
-            PreviewRow("Weight", form.weight)
+            PreviewRow("Weight", form.weight, "Kg")
             PreviewRow("BP", form.bp)
-            PreviewRow("Saturation", form.oxygenSaturation)
+            PreviewRow("Saturation", form.oxygenSaturation, "%")
         }
     }
 }
 
 @Composable
-private fun PreviewRow(label: String, value: String) {
-    Text("$label: ${value.ifBlank { "—" }}", style = MaterialTheme.typography.bodyMedium)
+private fun PreviewRow(label: String, value: String, suffix: String = "") {
+    val displayValue = if (value.isBlank()) "—" else value.trim() + suffix
+    Text("$label: $displayValue", style = MaterialTheme.typography.bodyMedium)
 }
