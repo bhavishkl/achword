@@ -3,6 +3,8 @@ package com.achword
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -18,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,8 +49,7 @@ private data class PatientForm(
     val sex: String = "",
     val weight: String = "",
     val bp: String = "",
-    val oxygenSaturation: String = "",
-    val serialNumber: String = ""
+    val oxygenSaturation: String = ""
 ) {
     fun value(field: PatientField): String = when (field) {
         PatientField.PATIENT_NAME -> patientName
@@ -56,7 +58,6 @@ private data class PatientForm(
         PatientField.WEIGHT -> weight
         PatientField.BP -> bp
         PatientField.OXYGEN_SATURATION -> oxygenSaturation
-        PatientField.SERIAL_NUMBER -> serialNumber
     }
 
     fun withValue(field: PatientField, value: String): PatientForm = when (field) {
@@ -66,7 +67,6 @@ private data class PatientForm(
         PatientField.WEIGHT -> copy(weight = value)
         PatientField.BP -> copy(bp = value)
         PatientField.OXYGEN_SATURATION -> copy(oxygenSaturation = value)
-        PatientField.SERIAL_NUMBER -> copy(serialNumber = value)
     }
 
     companion object {
@@ -85,7 +85,6 @@ private fun AchWordScreen() {
     var form by remember { mutableStateOf(PatientForm()) }
     var fileName by remember { mutableStateOf("No document selected") }
     var status by remember { mutableStateOf("Open your patient DOCX template to begin.") }
-    var exportedUri by remember { mutableStateOf<Uri?>(null) }
     var showEditor by remember { mutableStateOf(false) }
 
     val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -96,7 +95,6 @@ private fun AchWordScreen() {
                 session = parsed
                 form = PatientForm.from(parsed.fields)
                 fileName = uri.lastPathSegment ?: "Selected DOCX"
-                exportedUri = null
                 showEditor = true
                 status = "Template loaded successfully."
             }.onFailure {
@@ -107,26 +105,22 @@ private fun AchWordScreen() {
         }
     }
 
-    val saveDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        )
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val current = session ?: error("Open a patient template first.")
-                val updated = current.fields.map { entry ->
-                    entry.copy(value = form.value(entry.field))
-                }
-                val output = DocxTextBoxEditor.write(current, updated)
-                context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(output) }
-                exportedUri = uri
-                showEditor = false
-                status = "Saved. Patient fields updated; the date, red notices and lung image were left unchanged."
-            }.onFailure {
-                status = "Save failed: ${it.message}"
+    fun printDocument() {
+        runCatching {
+            val current = session ?: error("Open a patient template first.")
+            val updated = current.fields.map { entry -> entry.copy(value = form.value(entry.field)) }
+            val output = DocxTextBoxEditor.write(current, updated)
+            val outputFile = File(context.cacheDir, "patient-print-\${System.currentTimeMillis()}.docx")
+            outputFile.writeBytes(output)
+            val uri = FileProvider.getUriForFile(context, "\${context.packageName}.fileprovider", outputFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        }
+            context.startActivity(Intent.createChooser(intent, "Open patient document to print"))
+            showEditor = false
+            status = "Patient document opened. Choose Print in your DOCX app."
+        }.onFailure { status = "Could not open document for printing: \${it.message}" }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -139,7 +133,7 @@ private fun AchWordScreen() {
             Text("AchWord", style = MaterialTheme.typography.headlineLarge)
             Text("Patient template editor", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Open the patient DOCX. Edit the seven patient fields in the modal; the date, notices and lung logo are not editable.",
+                "Open the patient DOCX. Edit six patient fields in the modal; the date, notices, serial number and lung logo remain unchanged.",
                 style = MaterialTheme.typography.bodyMedium
             )
             Button(onClick = {
@@ -159,28 +153,8 @@ private fun AchWordScreen() {
                 Button(onClick = { showEditor = true }) {
                     Text("Edit patient details")
                 }
-                Button(onClick = {
-                    saveDocument.launch("patient-${System.currentTimeMillis()}.docx")
-                }) {
-                    Text("Save patient DOCX")
-                }
             }
 
-            exportedUri?.let { uri ->
-                TextButton(onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(
-                            uri,
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        )
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { context.startActivity(intent) }
-                        .onFailure { status = "No compatible DOCX app found. Open the saved file in Word to print." }
-                }) {
-                    Text("Open saved DOCX")
-                }
-            }
         }
     }
 
@@ -189,9 +163,7 @@ private fun AchWordScreen() {
             form = form,
             onValueChange = { field, value -> form = form.withValue(field, value) },
             onDismiss = { showEditor = false },
-            onSave = {
-                saveDocument.launch("patient-${System.currentTimeMillis()}.docx")
-            }
+            onPrint = { printDocument() }
         )
     }
 }
@@ -201,7 +173,7 @@ private fun PatientEditorDialog(
     form: PatientForm,
     onValueChange: (PatientField, String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: () -> Unit
+    onPrint: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -225,12 +197,35 @@ private fun PatientEditorDialog(
                     )
                 }
             }
+                Spacer(modifier = Modifier.height(8.dp))
+                PatientPreview(form)
+            }
         },
         confirmButton = {
-            Button(onClick = onSave) { Text("Save DOCX") }
+            Button(onClick = onPrint) { Text("Print") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun PatientPreview(form: PatientForm) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("Preview", style = MaterialTheme.typography.titleMedium)
+            PreviewRow("Patient name", form.patientName)
+            PreviewRow("Age", form.age)
+            PreviewRow("Sex", form.sex)
+            PreviewRow("Weight", form.weight)
+            PreviewRow("BP", form.bp)
+            PreviewRow("Saturation", form.oxygenSaturation)
+        }
+    }
+}
+
+@Composable
+private fun PreviewRow(label: String, value: String) {
+    Text("$label: \${value.ifBlank { "—" }}", style = MaterialTheme.typography.bodyMedium)
 }
