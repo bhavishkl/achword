@@ -8,7 +8,6 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.OutputKeys
 import javax.xml.transform.TransformerFactory
@@ -92,10 +91,8 @@ object DocxTextBoxEditor {
             }
             textNodes.forEachIndexed { textIndex, node ->
                 node.textContent = if (textIndex == 0) value else ""
-                if (node is Element) {
-                    if (value.startsWith(" ") || value.endsWith(" ")) {
-                        node.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
-                    }
+                if (node is Element && (value.startsWith(" ") || value.endsWith(" "))) {
+                    node.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
                 }
             }
         }
@@ -128,17 +125,13 @@ object DocxTextBoxEditor {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             setFeature("http://xml.org/sax/features/external-general-entities", false)
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
         }
         return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
     }
 
     private fun serialize(doc: Document): ByteArray {
-        val factory = TransformerFactory.newInstance().apply {
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "")
-        }
+        val factory = TransformerFactory.newInstance()
         val transformer = factory.newTransformer().apply {
             setOutputProperty(OutputKeys.ENCODING, "UTF-8")
             setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no")
