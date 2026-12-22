@@ -3,8 +3,10 @@ package com.achword
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.StringReader
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -20,7 +22,7 @@ enum class PatientField(val label: String, val shapeId: String) {
     SEX("Sex", "362061834"),
     WEIGHT("Weight", "1816268612"),
     BP("BP", "1084383589"),
-    OXYGEN_SATURATION("Oxygen saturation", "1167955061"),
+    OXYGEN_SATURATION("Saturation", "1167955061"),
     SERIAL_NUMBER("Serial number", "1639404549")
 }
 
@@ -130,12 +132,12 @@ object DocxTextBoxEditor {
     private fun parse(bytes: ByteArray): Document {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            isExpandEntityReferences = false
+            runCatching { isXIncludeAware = false }
         }
-        return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        val builder = factory.newDocumentBuilder()
+        builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
+        return builder.parse(ByteArrayInputStream(bytes))
     }
 
     private fun serialize(document: Document): ByteArray {
@@ -162,7 +164,7 @@ object DocxTextBoxEditor {
 
     private fun zip(parts: List<Part>): ByteArray {
         val output = ByteArrayOutputStream()
-        ZipOutputStream(output).use { zip ->
+        ZipOutputStream(ByteArrayOutputStream()).use { zip ->
             parts.forEach { part ->
                 zip.putNextEntry(ZipEntry(part.name))
                 zip.write(part.bytes)
