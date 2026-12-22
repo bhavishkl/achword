@@ -74,10 +74,10 @@ object DocxTextBoxEditor {
             // document. A DOM serializer can rewrite namespace declarations and other
             // Word-specific markup, which may change drawing layout and formatting.
             val originalXml = part.bytes.toString(Charsets.UTF_8)
-            val anchorRegex = Regex("""<([A-Za-z_][\\w.-]*):anchor\\b[^>]*>[\\s\\S]*?</\\1:anchor>""")
+            val anchorRegex = Regex("""<([A-Za-z_][\w.-]*):anchor\b[^>]*>[\s\S]*?</\1:anchor>""")
             val updatedXml = anchorRegex.replace(originalXml) { anchorMatch ->
                 val anchorXml = anchorMatch.value
-                val idMatch = Regex("""<[A-Za-z_][\\w.-]*:docPr\\b[^>]*\\bid=["']([^"']+)["']""")
+                val idMatch = Regex("""<[A-Za-z_][\w.-]*:docPr\b[^>]*\bid=["']([^"']+)["']""")
                     .find(anchorXml)
                 val shapeId = idMatch?.groupValues?.getOrNull(1) ?: return@replace anchorXml
                 val replacementText = values[shapeId] ?: return@replace anchorXml
@@ -85,23 +85,20 @@ object DocxTextBoxEditor {
                     ?: return@replace anchorXml
                 if (replacementText == originalText) return@replace anchorXml
 
-                val textBoxRegex = Regex("""<([A-Za-z_][\\w.-]*):txbxContent\\b[^>]*>([\\s\\S]*?)</\\1:txbxContent>""")
-                textBoxRegex.replaceFirst(anchorXml) { textBoxMatch ->
-                    val content = textBoxMatch.groupValues[2]
-                    val paragraphRegex = Regex("""<([A-Za-z_][\\w.-]*):p\\b[^>]*>[\\s\\S]*?</\\1:p>""")
-                    val paragraphMatch = paragraphRegex.find(content)
-                        ?: error("Patient field shape $shapeId has no text paragraph.")
-                    val updatedParagraph = replaceParagraphTextPreservingMarkup(
-                        paragraphMatch.value,
-                        replacementText
-                    )
-                    content.replaceRange(
-                        paragraphMatch.range,
-                        updatedParagraph
-                    ).let { updatedContent ->
-                        textBoxMatch.value.replace(content, updatedContent)
-                    }
-                }
+                val textBoxRegex = Regex("""<([A-Za-z_][\w.-]*):txbxContent\b[^>]*>[\s\S]*?</\1:txbxContent>""")
+                val textBoxMatch = textBoxRegex.find(anchorXml)
+                    ?: error("Patient field shape $shapeId has no text box.")
+                val content = textBoxMatch.value.substringAfter('>').substringBeforeLast("</")
+                val paragraphRegex = Regex("""<([A-Za-z_][\w.-]*):p\b[^>]*>[\s\S]*?</\1:p>""")
+                val paragraphMatch = paragraphRegex.find(content)
+                    ?: error("Patient field shape $shapeId has no text paragraph.")
+                val updatedParagraph = replaceParagraphTextPreservingMarkup(
+                    paragraphMatch.value,
+                    replacementText
+                )
+                val updatedContent = content.replaceRange(paragraphMatch.range, updatedParagraph)
+                val updatedTextBox = textBoxMatch.value.replace(content, updatedContent)
+                anchorXml.replaceRange(textBoxMatch.range, updatedTextBox)
             }
             if (updatedXml == originalXml) part
             else Part(part.name, updatedXml.toByteArray(Charsets.UTF_8))
@@ -110,7 +107,7 @@ object DocxTextBoxEditor {
     }
 
     private fun replaceParagraphTextPreservingMarkup(paragraphXml: String, replacement: String): String {
-        val textNodeRegex = Regex("""(<([A-Za-z_][\\w.-]*):t\\b[^>]*>)([\\s\\S]*?)(</\\2:t>)""")
+        val textNodeRegex = Regex("""(<([A-Za-z_][\w.-]*):t\b[^>]*>)([\s\S]*?)(</\2:t>)""")
         var foundTextNode = false
         val updated = textNodeRegex.replace(paragraphXml) { match ->
             if (!foundTextNode) {
