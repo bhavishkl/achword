@@ -69,27 +69,65 @@ object DocxTextBoxEditor {
         val values = editedFields.associate { it.field.shapeId to it.value }
         val parts = unzip(session.originalBytes).map { part ->
             if (part.name != DOCUMENT_XML) return@map part
-            val document = parse(part.bytes)
-            val anchors = document.getElementsByTagNameNS(WP_NS, "anchor")
-            var changed = false
 
-            for (index in 0 until anchors.length) {
-                val anchor = anchors.item(index) as? Element ?: continue
-                val docPr = anchor.getElementsByTagNameNS(WP_NS, "docPr").item(0) as? Element ?: continue
-                val shapeId = docPr.getAttribute("id")
-                val replacement = values[shapeId] ?: continue
-                val original = session.fields.firstOrNull { it.field.shapeId == shapeId }?.originalText
-                    ?: continue
-                if (replacement == original) continue
-                val paragraph = firstTextBoxParagraph(anchor)
-                    ?: error("Patient field shape $shapeId has no text paragraph.")
-                replaceFirstParagraphText(paragraph, replacement)
-                changed = true
+            // Edit the original XML as text instead of parsing and serializing the whole
+            // document. A DOM serializer can rewrite namespace declarations and other
+            // Word-specific markup, which may change drawing layout and formatting.
+            val originalXml = part.bytes.toString(Charsets.UTF_8)
+            val anchorRegex = Regex("""<([A-Za-z_][\\w.-]*):anchor\\b[^>]*>[\\s\\S]*?</\\1:anchor>""")
+            val updatedXml = anchorRegex.replace(originalXml) { anchorMatch ->
+                val anchorXml = anchorMatch.value
+                val idMatch = Regex("""<[A-Za-z_][\\w.-]*:docPr\\b[^>]*\\bid=["']([^"']+)["']""")
+                    .find(anchorXml)
+                val shapeId = idMatch?.groupValues?.getOrNull(1) ?: return@replace anchorXml
+                val replacementText = values[shapeId] ?: return@replace anchorXml
+                val originalText = session.fields.firstOrNull { it.field.shapeId == shapeId }?.originalText
+                    ?: return@replace anchorXml
+                if (replacementText == originalText) return@replace anchorXml
+
+                val textBoxRegex = Regex("""<([A-Za-z_][\\w.-]*):txbxContent\\b[^>]*>([\\s\\S]*?)</\\1:txbxContent>""")
+                textBoxRegex.replaceFirst(anchorXml) { textBoxMatch ->
+                    val content = textBoxMatch.groupValues[2]
+                    val paragraphRegex = Regex("""<([A-Za-z_][\\w.-]*):p\\b[^>]*>[\\s\\S]*?</\\1:p>""")
+                    val paragraphMatch = paragraphRegex.find(content)
+                        ?: error("Patient field shape $shapeId has no text paragraph.")
+                    val updatedParagraph = replaceParagraphTextPreservingMarkup(
+                        paragraphMatch.value,
+                        replacementText
+                    )
+                    content.replaceRange(
+                        paragraphMatch.range,
+                        updatedParagraph
+                    ).let { updatedContent ->
+                        textBoxMatch.value.replace(content, updatedContent)
+                    }
+                }
             }
-            if (changed) Part(part.name, serialize(document)) else part
+            if (updatedXml == originalXml) part
+            else Part(part.name, updatedXml.toByteArray(Charsets.UTF_8))
         }
         return zip(parts)
     }
+
+    private fun replaceParagraphTextPreservingMarkup(paragraphXml: String, replacement: String): String {
+        val textNodeRegex = Regex("""(<([A-Za-z_][\\w.-]*):t\\b[^>]*>)([\\s\\S]*?)(</\\2:t>)""")
+        var foundTextNode = false
+        val updated = textNodeRegex.replace(paragraphXml) { match ->
+            if (!foundTextNode) {
+                foundTextNode = true
+                match.groupValues[1] + escapeXmlText(replacement) + match.groupValues[4]
+            } else {
+                match.groupValues[1] + match.groupValues[4]
+            }
+        }
+        require(foundTextNode) { "A patient field has no editable Word text run." }
+        return updated
+    }
+
+    private fun escapeXmlText(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
 
     private fun firstTextBoxParagraph(anchor: Element): Element? {
         val textBox = anchor.getElementsByTagNameNS(WPS_NS, "txbx").item(0) as? Element ?: return null
@@ -137,16 +175,6 @@ object DocxTextBoxEditor {
         val builder = factory.newDocumentBuilder()
         builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
         return builder.parse(ByteArrayInputStream(bytes))
-    }
-
-    private fun serialize(document: Document): ByteArray {
-        val transformer = TransformerFactory.newInstance().newTransformer().apply {
-            setOutputProperty(OutputKeys.ENCODING, "UTF-8")
-            setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no")
-        }
-        val output = ByteArrayOutputStream()
-        transformer.transform(DOMSource(document), StreamResult(output))
-        return output.toByteArray()
     }
 
     private fun unzip(bytes: ByteArray): List<Part> {
