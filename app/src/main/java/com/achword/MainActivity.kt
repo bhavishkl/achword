@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,6 +47,8 @@ private fun AchWordScreen() {
     val context = LocalContext.current
     var session by remember { mutableStateOf<DocxEditSession?>(null) }
     val edited = remember { mutableStateListOf<TextBoxEntry>() }
+    var selectedBoxId by remember { mutableStateOf<Int?>(null) }
+    var draftText by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("No document selected") }
     var status by remember { mutableStateOf("Open a .docx file to find its floating text boxes.") }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
@@ -60,10 +63,11 @@ private fun AchWordScreen() {
                 edited.addAll(parsed.boxes)
                 fileName = uri.lastPathSegment ?: "Selected DOCX"
                 exportedUri = null
+                selectedBoxId = null
                 status = if (parsed.boxes.isEmpty()) {
-                    "No floating Word text boxes were found. Only actual text-box shapes are supported."
+                    "No floating Word text boxes were found. Ordinary paragraphs and tables are ignored."
                 } else {
-                    "Found ${parsed.boxes.size} floating text box(es). Edit their text below."
+                    "Found ${parsed.boxes.size} floating text box(es). Tap a box to edit its text."
                 }
             }.onFailure { status = "Could not open this DOCX: ${it.message}" }
         }
@@ -82,6 +86,8 @@ private fun AchWordScreen() {
             }.onFailure { status = "Save failed: ${it.message}" }
         }
     }
+
+    val selected = edited.firstOrNull { it.id == selectedBoxId }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(20.dp)) {
@@ -102,20 +108,20 @@ private fun AchWordScreen() {
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(edited, key = { it.id }) { box ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
+                        Card(
+                            Modifier.fillMaxWidth().clickable {
+                                selectedBoxId = box.id
+                                draftText = box.text
+                            }
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
                                 Text("Text box ${box.id + 1}", style = MaterialTheme.typography.labelLarge)
-                                OutlinedTextField(
-                                    value = box.text,
-                                    onValueChange = { value ->
-                                        val index = edited.indexOfFirst { it.id == box.id }
-                                        if (index >= 0) edited[index] = edited[index].copy(text = value)
-                                        exportedUri = null
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    minLines = 2,
-                                    label = { Text("Text inside this shape") }
+                                Text(
+                                    box.text.ifBlank { "(Empty text box)" },
+                                    maxLines = 3,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
+                                Text("Tap to edit", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
                             }
                         }
                     }
@@ -133,5 +139,32 @@ private fun AchWordScreen() {
                 }) { Text("Open in Word / Print") }
             }
         }
+    }
+
+    if (selected != null) {
+        AlertDialog(
+            onDismissRequest = { selectedBoxId = null },
+            title = { Text("Edit text box ${selected.id + 1}") },
+            text = {
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    label = { Text("Text inside this shape") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val index = edited.indexOfFirst { it.id == selected.id }
+                    if (index >= 0) edited[index] = edited[index].copy(text = draftText)
+                    exportedUri = null
+                    selectedBoxId = null
+                }) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedBoxId = null }) { Text("Cancel") }
+            }
+        )
     }
 }
