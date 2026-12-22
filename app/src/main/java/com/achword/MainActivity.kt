@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +86,7 @@ private fun AchWordScreen() {
     var fileName by remember { mutableStateOf("No document selected") }
     var status by remember { mutableStateOf("Open your patient DOCX template to begin.") }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
 
     val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -94,10 +97,11 @@ private fun AchWordScreen() {
                 form = PatientForm.from(parsed.fields)
                 fileName = uri.lastPathSegment ?: "Selected DOCX"
                 exportedUri = null
-                status = "Template loaded. Enter patient details in the order shown below."
+                showEditor = true
+                status = "Template loaded successfully."
             }.onFailure {
                 session = null
-                exportedUri = null
+                showEditor = false
                 status = "Could not load this patient template: ${it.message}"
             }
         }
@@ -117,7 +121,8 @@ private fun AchWordScreen() {
                 val output = DocxTextBoxEditor.write(current, updated)
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(output) }
                 exportedUri = uri
-                status = "Saved. Patient fields updated; the date, red notice and lung image were left unchanged."
+                showEditor = false
+                status = "Saved. Patient fields updated; the date, red notices and lung image were left unchanged."
             }.onFailure {
                 status = "Save failed: ${it.message}"
             }
@@ -128,17 +133,15 @@ private fun AchWordScreen() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("AchWord", style = MaterialTheme.typography.headlineLarge)
             Text("Patient template editor", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Only the seven patient fields below are editable. The date, lung image, red English notice and Kannada notice are preserved.",
+                "Open the patient DOCX. Edit the seven patient fields in the modal; the date, notices and lung logo are not editable.",
                 style = MaterialTheme.typography.bodyMedium
             )
-
             Button(onClick = {
                 openDocument.launch(
                     arrayOf(
@@ -149,27 +152,16 @@ private fun AchWordScreen() {
             }) {
                 Text("Open DOCX template")
             }
-
             Text(fileName, style = MaterialTheme.typography.labelLarge)
             Text(status, style = MaterialTheme.typography.bodySmall)
 
             if (session != null) {
-                Spacer(Modifier.height(4.dp))
-                PatientField.values().forEach { field ->
-                    OutlinedTextField(
-                        value = form.value(field),
-                        onValueChange = { form = form.withValue(field, it) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(field.label) }
-                    )
+                Button(onClick = { showEditor = true }) {
+                    Text("Edit patient details")
                 }
-                Button(
-                    onClick = {
-                        saveDocument.launch("patient-${System.currentTimeMillis()}.docx")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Button(onClick = {
+                    saveDocument.launch("patient-${System.currentTimeMillis()}.docx")
+                }) {
                     Text("Save patient DOCX")
                 }
             }
@@ -191,4 +183,54 @@ private fun AchWordScreen() {
             }
         }
     }
+
+    if (showEditor && session != null) {
+        PatientEditorDialog(
+            form = form,
+            onValueChange = { field, value -> form = form.withValue(field, value) },
+            onDismiss = { showEditor = false },
+            onSave = {
+                saveDocument.launch("patient-${System.currentTimeMillis()}.docx")
+            }
+        )
+    }
+}
+
+@Composable
+private fun PatientEditorDialog(
+    form: PatientForm,
+    onValueChange: (PatientField, String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        title = { Text("Patient details") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                PatientField.values().forEachIndexed { index, field ->
+                    OutlinedTextField(
+                        value = form.value(field),
+                        onValueChange = { onValueChange(field, it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("${index + 1}. ${field.label}") }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSave) { Text("Save DOCX") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
