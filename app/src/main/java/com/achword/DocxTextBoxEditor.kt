@@ -22,8 +22,7 @@ enum class PatientField(val label: String, val shapeId: String) {
     SEX("Sex", "362061834"),
     WEIGHT("Weight", "1816268612"),
     BP("BP", "1084383589"),
-    OXYGEN_SATURATION("Saturation", "1167955061"),
-    SERIAL_NUMBER("Serial number", "1639404549")
+    OXYGEN_SATURATION("Saturation", "1167955061")
 }
 
 data class PatientFieldEntry(val field: PatientField, val originalText: String, val value: String)
