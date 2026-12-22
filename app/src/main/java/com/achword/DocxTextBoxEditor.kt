@@ -164,7 +164,7 @@ object DocxTextBoxEditor {
 
     private fun zip(parts: List<Part>): ByteArray {
         val output = ByteArrayOutputStream()
-        ZipOutputStream(ByteArrayOutputStream()).use { zip ->
+        ZipOutputStream(output).use { zip ->
             parts.forEach { part ->
                 zip.putNextEntry(ZipEntry(part.name))
                 zip.write(part.bytes)
