@@ -1,7 +1,6 @@
 package com.achword
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.core.content.FileProvider
 import java.io.File
@@ -196,7 +195,6 @@ private fun PatientEditorDialog(
                         label = { Text("${index + 1}. ${field.label}") }
                     )
                 }
-            }
                 Spacer(modifier = Modifier.height(8.dp))
                 PatientPreview(form)
             }
